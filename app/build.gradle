@@ -1,0 +1,21 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'id.xeniascan.app'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'id.xeniascan.app'
+        minSdk 21
+        targetSdk 34
+        versionCode 7
+        versionName '1.6'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    lint { abortOnError false }
+}
+dependencies {
+    // Driver FTDI, CH340, PL2303, CP210x, CDC
+    implementation 'com.github.mik3y:usb-serial-for-android:3.8.0'
+}
