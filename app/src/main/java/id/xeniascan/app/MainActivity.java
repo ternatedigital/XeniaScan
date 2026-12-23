@@ -3,6 +3,7 @@ package id.xeniascan.app;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.app.PendingIntent;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
@@ -40,6 +41,7 @@ import com.hoho.android.usbserial.driver.UsbSerialProber;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +77,9 @@ public class MainActivity extends Activity {
     private int tab;
     private Lamp.Data lampData = new Lamp.Data(); // diisi ulang tiap koneksi
     private final Map<Lamp, View[]> lampTiles = new EnumMap<>(Lamp.class);
+    private static final int BULBS = 1, FUSES = 2;
+    private int page; // 0 = tab biasa; halaman periksa bisa dibuka tanpa adapter
+    private final Map<Checks.Bulb, Boolean> bulbs = new EnumMap<>(Checks.Bulb.class);
     private LinearLayout lampList;
     private String lampShown;
     private volatile int scanId; // naik setiap pindah layar, sehingga scan lama dibatalkan
@@ -85,6 +90,7 @@ public class MainActivity extends Activity {
     private Button connectBtn, btBtn, demoBtn;
     private final TextView[] tabs = new TextView[4];
     private LinearLayout nav, content;
+    private ScrollView scroll;
     private GaugeView gauge;
     private final Map<Pid, TextView> cells = new EnumMap<>(Pid.class);
     private final List<Pid> polls = new ArrayList<>();
@@ -127,11 +133,13 @@ public class MainActivity extends Activity {
     private void rebuild() {
         relayout = false;
         FullScan last = lastScan;
+        int open = page;
         buildUi();
         if (last != null && client != null && tab == 1) {
             styleTabs(1);
             showScan(client, last);
-        } else showTab(tab);
+        } else if (open != 0) showPage(open);
+        else showTab(tab);
     }
 
     @Override protected void onResume() { super.onResume(); if (client != null && tab == LIVE) startLive(); else if (client != null && tab == LAMPS) startLamps(); }
@@ -300,7 +308,7 @@ public class MainActivity extends Activity {
 
     private static String message(Exception e) { return e.getMessage() == null ? e.toString() : e.getMessage(); }
     private String header(ElmClient c) {
-        return "Xenia Scan 1.7" + (demo ? " (DATA DEMO)" : "") + "\nAdapter: " + c.version + "\nProtokol: " + c.protocolName() + "\n";
+        return "Xenia Scan 1.8" + (demo ? " (DATA DEMO)" : "") + "\nAdapter: " + c.version + "\nProtokol: " + c.protocolName() + "\n";
     }
 
     // ---------------------------------------------------------------- tab
@@ -321,13 +329,96 @@ public class MainActivity extends Activity {
         if (client != null) client.cancel = true;
         scanId++;
         lastScan = null;
+        page = 0;
         styleTabs(t);
         fit(640);
         content.removeAllViews();
+        scroll.scrollTo(0, 0);
         cells.clear();
         polls.clear();
         lampTiles.clear();
         gauge = null;
+    }
+
+    @Override public void onBackPressed() {
+        if (page != 0 || (client != null && tab != LIVE)) showTab(page != 0 ? tab : LIVE);
+        else super.onBackPressed();
+    }
+
+    private void showPage(int p) {
+        prepare(tab);
+        page = p;
+        space(12);
+        if (p == BULBS) buildBulbs(); else buildFuses();
+        button(R.drawable.ic_codes, "Kembali", CARD, TEXT, new View.OnClickListener() { public void onClick(View v) { showTab(tab); } });
+    }
+
+    private void pageButtons() {
+        button(R.drawable.ic_lamp, "Cek bohlam", CARD, TEXT, new View.OnClickListener() { public void onClick(View v) { showPage(BULBS); enter(); } });
+        button(R.drawable.ic_fuse, "Panduan sekring", CARD, TEXT, new View.OnClickListener() { public void onClick(View v) { showPage(FUSES); enter(); } });
+    }
+
+    private void buildBulbs() {
+        content.addView(pad(text("Cek bohlam", 28, TEXT, true)));
+        note("Nyalakan tiap lampu, lalu ketuk barisnya: sekali untuk Menyala, dua kali untuk Mati. Mobil diam dan rem tangan aktif.");
+        LinearLayout g = group("Lampu");
+        final StringBuilder sb = new StringBuilder("Xenia Scan: hasil cek bohlam (diisi manual)\n");
+        for (final Checks.Bulb b : Checks.Bulb.values()) {
+            final Boolean v = bulbs.get(b);
+            String st = v == null ? "Belum dicek" : v ? "Menyala" : "Mati";
+            if (g.getChildCount() > 0) line(g);
+            LinearLayout row = new LinearLayout(this), t = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(12), 0, dp(12));
+            t.setOrientation(LinearLayout.VERTICAL);
+            t.addView(text(b.label, 15, TEXT, true));
+            t.addView(text(b.how, 13, DIM, false));
+            t.setPadding(0, 0, dp(12), 0);
+            row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(text(st, 14, v == null ? DIM : v ? GREEN : RED, true));
+            row.setOnClickListener(new View.OnClickListener() { public void onClick(View w) {
+                if (v == null) bulbs.put(b, true); else if (v) bulbs.put(b, false); else bulbs.remove(b);
+                int y = scroll.getScrollY();
+                showPage(BULBS);
+                restoreScroll(y);
+            } });
+            g.addView(row);
+            sb.append(b.label).append(": ").append(st).append('\n');
+        }
+        String advice = Checks.advice(bulbs);
+        row(group("Hasil"), R.drawable.ic_lamp, "Saran", advice);
+        space(12);
+        if (bulbs.containsValue(false)) button(R.drawable.ic_fuse, "Panduan sekring", TEXT, BG, new View.OnClickListener() { public void onClick(View v) { showPage(FUSES); enter(); } });
+        report = sb + "\n" + advice;
+        shareButton();
+    }
+
+    private void restoreScroll(final int y) {
+        scroll.post(new Runnable() { public void run() { scroll.scrollTo(0, y); } });
+    }
+
+    private void buildFuses() {
+        content.addView(pad(text("Panduan sekring", 28, TEXT, true)));
+        note("Aplikasi tidak bisa mendeteksi sekring putus. Pilih gejalanya untuk tahu sekring yang perlu dicek.");
+        LinearLayout g = group("Gejala");
+        for (final Checks.Fuse f : Checks.Fuse.values()) {
+            if (g.getChildCount() > 0) line(g);
+            LinearLayout t = new LinearLayout(this);
+            t.setOrientation(LinearLayout.VERTICAL);
+            t.setPadding(0, dp(12), 0, dp(12));
+            t.addView(text(f.symptom, 15, TEXT, true));
+            t.addView(text("Cek: " + f.names, 14, AMBER, false));
+            g.addView(t);
+        }
+        note("Nama di atas yang umum dipakai dan bisa berbeda di mobil Anda. Ikuti gambar di tutup kotak sekring atau buku manual.");
+        g = group("Cara mengecek");
+        row(g, "1", "Matikan mesin, kontak OFF");
+        row(g, "2", "Buka kotak sekring, biasanya di bawah dasbor dan di ruang mesin");
+        row(g, "3", "Cabut dengan penjepit. Ganti kalau kawatnya putus atau gosong");
+        row(g, "4", "Pakai ampere yang sama. Ampere lebih besar atau sambungan kawat bisa menyebabkan kebakaran");
+        row(g, "5", "Kalau putus lagi, ada korsleting. Bawa ke bengkel");
+        note("Jangan mengutak-atik sekring airbag sendiri.");
+        space(12);
     }
 
     /** Pusatkan isi dengan lebar maksimum tertentu. */
@@ -362,6 +453,7 @@ public class MainActivity extends Activity {
         connectBtn.setEnabled(!connecting);
         demoBtn.setEnabled(!connecting);
         btBtn.setEnabled(!connecting);
+        pageButtons();
         LinearLayout g = group("Persiapan");
         row(g, "1", "Pasang adapter ke soket OBD di bawah dasbor");
         row(g, "2", "Sambungkan lewat kabel OTG, atau pasangkan di pengaturan Bluetooth HP");
@@ -485,7 +577,7 @@ public class MainActivity extends Activity {
         cp.setMargins(dp(12), dp(8), dp(12), 0);
         content.addView(cluster, cp);
 
-        int cols = screen.stackKeys ? 2 : 4;
+        int cols = screen.stackKeys ? 2 : 3;
         LinearLayout line = null;
         int n = 0;
         for (final Lamp l : Lamp.values()) {
@@ -510,6 +602,7 @@ public class MainActivity extends Activity {
             line.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
             lampTiles.put(l, new View[]{img, st});
         }
+        loadService();
         lampList = new LinearLayout(this);
         lampList.setOrientation(LinearLayout.VERTICAL);
         lampShown = null;
@@ -517,6 +610,7 @@ public class MainActivity extends Activity {
         paintLamps();
         space(12);
         button(R.drawable.ic_scan, "Scan mobil", TEXT, BG, new View.OnClickListener() { public void onClick(View v) { startScan(); } });
+        pageButtons();
         LinearLayout g = group("Hanya terlihat di panel mobil");
         for (final Lamp l : Lamp.values()) {
             if (l.readable) continue;
@@ -587,7 +681,36 @@ public class MainActivity extends Activity {
     }
 
     private void explain(Lamp l) {
-        new AlertDialog.Builder(this).setTitle(l.label).setMessage((l.readable ? "Sekarang: " + l.status(lampData) + "\n\n" : "") + l.meaning + "\n\n" + l.action).setPositiveButton("OK", null).show();
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(l.label)
+                .setMessage((l.readable ? "Sekarang: " + l.status(lampData) + "\n\n" : "") + l.meaning + "\n\n" + l.action)
+                .setPositiveButton("OK", null);
+        if (l == Lamp.SERVICE) b.setNeutralButton("Atur tanggal servis", (d, w) -> pickServiceDate());
+        b.show();
+    }
+
+    private void loadService() {
+        long saved = getPreferences(MODE_PRIVATE).getLong("service", -1);
+        lampData.serviceDaysAgo = saved < 0 ? -1 : (int) Math.max(0, Math.round((midnight(Calendar.getInstance()) - saved) / 86400000.0));
+    }
+
+    private static long midnight(Calendar c) {
+        c.set(c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH), 0, 0, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        return c.getTimeInMillis();
+    }
+
+    private void pickServiceDate() {
+        Calendar now = Calendar.getInstance();
+        DatePickerDialog d = new DatePickerDialog(this, (view, y, m, day) -> {
+            Calendar c = Calendar.getInstance();
+            c.set(y, m, day);
+            getPreferences(MODE_PRIVATE).edit().putLong("service", midnight(c)).apply();
+            loadService();
+            if (tab == LAMPS && client != null) paintLamps();
+        }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH));
+        d.setTitle("Tanggal servis terakhir");
+        d.getDatePicker().setMaxDate(now.getTimeInMillis());
+        d.show();
     }
 
     private void startLamps() {
@@ -921,7 +1044,7 @@ public class MainActivity extends Activity {
 
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 

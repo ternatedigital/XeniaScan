@@ -19,6 +19,8 @@ enum Lamp {
             "Jauhkan kunci lain dan coba kunci cadangan."),
     PEDAL("Pedal", true, "Menyala saat pedal gas diinjak. Angkanya besar injakan dari posisi lepas.",
             "Rem dan kopling tidak ikut terbaca, karena datanya tidak tersedia lewat OBD standar."),
+    SERVICE("Servis", true, "Sudah waktunya servis berkala, dihitung dari tanggal servis yang Anda isi. Lampu kunci pas di mobil dihitung sendiri oleh mobil, jadi bisa menyala di waktu berbeda.",
+            "Servis dan ganti oli tiap 6 bulan atau 10.000 km, mana yang lebih dulu. Kilometer tidak terbaca oleh aplikasi. Setelah servis, perbarui tanggalnya dan minta bengkel mereset lampu di mobil."),
     OIL("Tekanan oli", false, "Teko oli merah: tekanan oli mesin turun.",
             "Menepi dan matikan mesin segera. Jangan dihidupkan lagi sebelum oli dan penyebabnya diperiksa."),
     BRAKE("Minyak / sistem rem", false, "Minyak rem kurang atau sistem rem terganggu. Di sebagian mobil, lampu ini juga menyala saat rem tangan aktif.",
@@ -27,10 +29,10 @@ enum Lamp {
     PRESS("Injak pedal rem", false, "Pedal rem perlu diinjak, misalnya sebelum memindahkan tuas matic. Tidak ada di semua tipe.",
             "Injak pedal rem, lalu pindahkan tuas atau hidupkan mesin."),
     BELT("Sabuk pengaman", false, "Sabuk pengaman belum terpasang.", "Pasang sabuk pengaman sebelum jalan."),
-    SERVICE("Servis (kunci pas)", false, "Pengingat servis berkala, biasanya bukan kerusakan.",
-            "Lakukan servis dan ganti oli sesuai jadwal, lalu minta bengkel mereset lampunya."),
     EPS("Power steering", false, "Bantuan setir listrik terganggu. Setir bisa terasa berat.",
             "Kurangi kecepatan, menepi di tempat aman, dan periksakan ke bengkel.");
+
+    static final int SERVICE_DAYS = 182; // sekitar 6 bulan
 
     /** ON = perlu perhatian, OFF = normal, UNKNOWN = tidak ada data (bukan berarti normal). */
     enum State { ON, OFF, UNKNOWN }
@@ -48,6 +50,7 @@ enum Lamp {
         double ect = Double.NaN, rpm = Double.NaN, volt = Double.NaN, fuel = Double.NaN;
         double pedal = Double.NaN, pedalRest = Double.NaN; // posisi lepas = nilai terendah yang pernah terbaca
         boolean scanned;
+        int serviceDaysAgo = -1; // -1 = tanggal servis belum diisi
         List<ElmClient.Module> modules;
 
         void setPedal(double v) {
@@ -65,6 +68,7 @@ enum Lamp {
             case TEMP: return Double.isNaN(d.ect) ? State.UNKNOWN : on(d.ect >= 105);
             case BATT: return Double.isNaN(d.volt) ? State.UNKNOWN : on(d.volt > 15.2 || d.volt < (d.rpm > 400 ? 12.8 : 11.8));
             case FUEL: return Double.isNaN(d.fuel) ? State.UNKNOWN : on(d.fuel <= 12);
+            case SERVICE: return d.serviceDaysAgo < 0 ? State.UNKNOWN : on(d.serviceDaysAgo >= SERVICE_DAYS);
             case PEDAL: return Double.isNaN(d.pressed()) ? State.UNKNOWN : on(d.pressed() >= 4);
             case ABS: return module(d, "ABS");
             case SRS: return module(d, "Airbag");
@@ -81,6 +85,7 @@ enum Lamp {
             case TEMP: return s == State.UNKNOWN ? "Tidak tersedia" : Math.round(d.ect) + " °C";
             case BATT: return s == State.UNKNOWN ? "Tidak tersedia" : Pid.VOLT.format(d.volt) + " V";
             case FUEL: return s == State.UNKNOWN ? "Tidak tersedia" : Math.round(d.fuel) + " %";
+            case SERVICE: return s == State.UNKNOWN ? "Atur tanggal" : s == State.ON ? "Waktunya servis" : (SERVICE_DAYS - d.serviceDaysAgo) + " hari lagi";
             case PEDAL: return s == State.UNKNOWN ? "Tidak tersedia" : "Gas " + Math.round(d.pressed()) + " %";
             default:
                 if (s == State.ON) return "Ada kode";
