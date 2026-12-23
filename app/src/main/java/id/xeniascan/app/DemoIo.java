@@ -53,7 +53,7 @@ class DemoIo implements ElmIo {
             return p + f("4100BE3FB813");
         }
         if (c.equals("0120")) return f("412080020001");
-        if (c.equals("0140")) return f("414040000000");
+        if (c.equals("0140")) return f("414040800000");
         if (c.equals("0101")) return f(cleared ? "410100076500" : "410182076500");
         if (!c.startsWith("01")) return "NO DATA";
         double w = Math.sin(tick++ / 25.0);
@@ -74,6 +74,7 @@ class DemoIo implements ElmIo {
             case 0x1F: return f("411F0" + "1A4");
             case 0x21: return f("4121002A");
             case 0x2F: return v(c, 140);
+            case 0x49: return v(c, 40 + (int) Math.max(0, 90 * Math.sin(tick / 9.0)));
             case 0x42: return f("41423600");
             default: return "NO DATA";
         }

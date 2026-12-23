@@ -71,14 +71,19 @@ public class MainActivity extends Activity {
         List<ElmClient.Module> modules; // null = tidak diperiksa
         String moduleError;
     }
+    private static final int LIVE = 0, CODES = 1, INFO = 2, LAMPS = 3;
     private int tab;
+    private Lamp.Data lampData = new Lamp.Data(); // diisi ulang tiap koneksi
+    private final Map<Lamp, View[]> lampTiles = new EnumMap<>(Lamp.class);
+    private LinearLayout lampList;
+    private String lampShown;
     private volatile int scanId; // naik setiap pindah layar, sehingga scan lama dibatalkan
     private volatile int liveGen; // menghentikan putaran lama saat pindah tab
 
     private TextView status, cutBtn;
     private View dot;
     private Button connectBtn, btBtn, demoBtn;
-    private final TextView[] tabs = new TextView[3];
+    private final TextView[] tabs = new TextView[4];
     private LinearLayout nav, content;
     private GaugeView gauge;
     private final Map<Pid, TextView> cells = new EnumMap<>(Pid.class);
@@ -129,7 +134,7 @@ public class MainActivity extends Activity {
         } else showTab(tab);
     }
 
-    @Override protected void onResume() { super.onResume(); if (client != null && tab == 0) startLive(); }
+    @Override protected void onResume() { super.onResume(); if (client != null && tab == LIVE) startLive(); else if (client != null && tab == LAMPS) startLamps(); }
     @Override protected void onPause() { live = false; super.onPause(); }
 
     @Override protected void onDestroy() {
@@ -253,6 +258,7 @@ public class MainActivity extends Activity {
                 if (error != null) { setStatus(error, RED); return; }
                 client = c;
                 swept = false;
+                lampData = new Lamp.Data();
                 setStatus((demo ? "Mode demo, bukan data mobil · " : "Terhubung · ") + c.protocolName(), demo ? AMBER : GREEN);
                 showTab(tab);
             } });
@@ -294,7 +300,7 @@ public class MainActivity extends Activity {
 
     private static String message(Exception e) { return e.getMessage() == null ? e.toString() : e.getMessage(); }
     private String header(ElmClient c) {
-        return "Xenia Scan 1.6" + (demo ? " (DATA DEMO)" : "") + "\nAdapter: " + c.version + "\nProtokol: " + c.protocolName() + "\n";
+        return "Xenia Scan 1.7" + (demo ? " (DATA DEMO)" : "") + "\nAdapter: " + c.version + "\nProtokol: " + c.protocolName() + "\n";
     }
 
     // ---------------------------------------------------------------- tab
@@ -304,7 +310,8 @@ public class MainActivity extends Activity {
         if (client == null) { showGuide(); enter(); return; }
         if (t == 0) { fit(1000); buildLive(); enter(); startLive(); }
         else if (t == 1) { note("Membaca kode dari ECU…"); readCodes(); }
-        else { note("Membaca info kendaraan…"); readInfo(); }
+        else if (t == INFO) { note("Membaca info kendaraan…"); readInfo(); }
+        else { buildLamps(); enter(); startLamps(); }
     }
 
     /** Kosongkan layar dan batalkan pekerjaan milik layar sebelumnya. */
@@ -319,6 +326,7 @@ public class MainActivity extends Activity {
         content.removeAllViews();
         cells.clear();
         polls.clear();
+        lampTiles.clear();
         gauge = null;
     }
 
@@ -329,7 +337,7 @@ public class MainActivity extends Activity {
     }
 
     private void styleTabs(int t) {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < tabs.length; i++) {
             tabs[i].setTextColor(i == t ? TEXT : DIM);
             tabs[i].setSelected(i == t);
             tabs[i].getCompoundDrawables()[1].setTint(i == t ? TEXT : DIM);
@@ -462,6 +470,186 @@ public class MainActivity extends Activity {
         } });
     }
 
+    // ---------------------------------------------------------------- lampu indikator
+
+    private void buildLamps() {
+        space(12);
+        content.addView(pad(text("Indikator", 28, TEXT, true)));
+        LinearLayout cluster = new LinearLayout(this);
+        cluster.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable black = shape(0xFF050607, 18);
+        black.setStroke(Math.max(1, dp(1) / 2), 0xFF2A3136);
+        cluster.setBackground(black);
+        cluster.setPadding(dp(4), dp(10), dp(4), dp(8));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
+        cp.setMargins(dp(12), dp(8), dp(12), 0);
+        content.addView(cluster, cp);
+
+        int cols = screen.stackKeys ? 2 : 4;
+        LinearLayout line = null;
+        int n = 0;
+        for (final Lamp l : Lamp.values()) {
+            if (!l.readable) continue;
+            if (n++ % cols == 0) {
+                line = new LinearLayout(this);
+                cluster.addView(line, new LinearLayout.LayoutParams(-1, -2));
+            }
+            LinearLayout b = new LinearLayout(this);
+            b.setOrientation(LinearLayout.VERTICAL);
+            b.setGravity(Gravity.CENTER_HORIZONTAL);
+            b.setPadding(0, dp(4), 0, dp(8));
+            ImageView img = new ImageView(this);
+            img.setPadding(dp(12), dp(12), dp(12), dp(12));
+            TextView name = text(l.label, 13, TEXT, true), st = text("", 11, DIM, false);
+            name.setGravity(Gravity.CENTER);
+            st.setGravity(Gravity.CENTER);
+            b.addView(img, new LinearLayout.LayoutParams(dp(68), dp(68)));
+            b.addView(name);
+            b.addView(st);
+            b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { explain(l); } });
+            line.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+            lampTiles.put(l, new View[]{img, st});
+        }
+        lampList = new LinearLayout(this);
+        lampList.setOrientation(LinearLayout.VERTICAL);
+        lampShown = null;
+        content.addView(lampList, new LinearLayout.LayoutParams(-1, -2));
+        paintLamps();
+        space(12);
+        button(R.drawable.ic_scan, "Scan mobil", TEXT, BG, new View.OnClickListener() { public void onClick(View v) { startScan(); } });
+        LinearLayout g = group("Hanya terlihat di panel mobil");
+        for (final Lamp l : Lamp.values()) {
+            if (l.readable) continue;
+            lampRow(g, l, 0xFF7E8990, l.label, "Ketuk untuk artinya");
+        }
+        note("HP tidak bisa membaca status lampu di atas. Panel mobil selalu jadi acuan utama.");
+    }
+
+    private void lampRow(LinearLayout g, final Lamp l, int color, String title, String body) {
+        if (g.getChildCount() > 0) line(g);
+        LinearLayout r = new LinearLayout(this), t = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(11), 0, dp(11));
+        ImageView img = new ImageView(this);
+        img.setImageDrawable(icon(iconOf(l), color));
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(34), dp(34));
+        ip.setMargins(0, 0, dp(14), 0);
+        r.addView(img, ip);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.addView(text(title, 15, TEXT, true));
+        t.addView(text(body, 13, DIM, false));
+        r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        r.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { explain(l); } });
+        g.addView(r);
+    }
+
+    private void paintLamps() {
+        List<Lamp> active = new ArrayList<>(), unknown = new ArrayList<>();
+        for (Map.Entry<Lamp, View[]> e : lampTiles.entrySet()) {
+            Lamp l = e.getKey();
+            Lamp.State s = l.state(lampData);
+            boolean on = s == Lamp.State.ON;
+            if (on && l.warning()) active.add(l.red() ? 0 : active.size(), l);
+            if (s == Lamp.State.UNKNOWN && l.warning()) unknown.add(l);
+            int color = l.red() ? 0xFFFF4638 : 0xFFFFB21A;
+            ImageView img = (ImageView) e.getValue()[0];
+            img.setImageDrawable(icon(iconOf(l), on ? color : 0xFF30373B));
+            img.setBackground(on ? glow(color) : null);
+            img.setContentDescription(l.label + ": " + l.status(lampData));
+            TextView st = (TextView) e.getValue()[1];
+            st.setText(l.status(lampData));
+            st.setTextColor(on ? color : DIM);
+        }
+        String key = active.toString() + unknown;
+        if (key.equals(lampShown)) return; // susun ulang daftar hanya bila berubah
+        lampShown = key;
+        LinearLayout page = content;
+        content = lampList;
+        content.removeAllViews();
+        LinearLayout g = group(active.isEmpty() ? "Status" : active.size() + " perlu perhatian");
+        for (Lamp l : active) lampRow(g, l, l.red() ? 0xFFFF4638 : 0xFFFFB21A, l.meaning, l.action);
+        if (active.isEmpty()) row(g, "Peringatan", unknown.isEmpty() ? "Tidak ada" : "Tidak ada yang terbaca");
+        if (!unknown.isEmpty()) {
+            StringBuilder names = new StringBuilder();
+            for (Lamp l : unknown) names.append(names.length() == 0 ? "" : ", ").append(l.label);
+            row(g, "Belum diketahui", names.toString());
+        }
+        content = page;
+    }
+
+    /** Cahaya lembut di belakang lampu yang menyala. */
+    private GradientDrawable glow(int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        g.setGradientRadius(dp(34));
+        g.setColors(new int[]{(color & 0xFFFFFF) | 0x59000000, color & 0xFFFFFF});
+        return g;
+    }
+
+    private void explain(Lamp l) {
+        new AlertDialog.Builder(this).setTitle(l.label).setMessage((l.readable ? "Sekarang: " + l.status(lampData) + "\n\n" : "") + l.meaning + "\n\n" + l.action).setPositiveButton("OK", null).show();
+    }
+
+    private void startLamps() {
+        if (live) return;
+        live = true;
+        pollLamps(++liveGen, 0);
+    }
+
+    /** Pedal dibaca tiap putaran; lampu lain cukup sekali tiap beberapa putaran. */
+    private void pollLamps(final int gen, final int turn) {
+        run(new Job() { public void run(ElmClient c) throws IOException {
+            if (!live || gen != liveGen) return;
+            final double pedal = read(c, c.supported.contains(Pid.PEDAL.id) ? Pid.PEDAL : Pid.TPS);
+            final boolean full = turn % 8 == 0;
+            final int[] mil = full ? c.pid(1) : null;
+            final double ect = full ? read(c, Pid.ECT) : 0, rpm = full ? read(c, Pid.RPM) : 0, fuel = full ? read(c, Pid.FUEL) : 0;
+            double v = full ? read(c, Pid.VOLT) : 0;
+            if (Double.isNaN(v)) { // ECU tidak punya sensor tegangan: pakai ukuran adapter
+                String s = c.voltage();
+                try { if (s != null) v = Double.parseDouble(s); } catch (NumberFormatException ignored) { }
+            }
+            final double volt = v;
+            ui(new Runnable() { public void run() {
+                if (!live || gen != liveGen) return;
+                lampData.setPedal(pedal);
+                if (full) {
+                    lampData.mil = mil;
+                    lampData.ect = ect;
+                    lampData.rpm = rpm;
+                    lampData.fuel = fuel;
+                    lampData.volt = volt;
+                }
+                paintLamps();
+                content.postDelayed(new Runnable() { public void run() { if (live && gen == liveGen) pollLamps(gen, turn + 1); } }, 150);
+            } });
+        } });
+    }
+
+    private static double read(ElmClient c, Pid p) throws IOException {
+        return c.supported.contains(p.id) ? p.value(c.pid(p.id)) : Double.NaN;
+    }
+
+    private static int iconOf(Lamp l) {
+        switch (l) {
+            case MIL: return R.drawable.lamp_mil;
+            case TEMP: return R.drawable.lamp_temp;
+            case BATT: return R.drawable.lamp_batt;
+            case FUEL: return R.drawable.lamp_fuel;
+            case ABS: return R.drawable.lamp_abs;
+            case SRS: return R.drawable.lamp_srs;
+            case IMMO: return R.drawable.lamp_immo;
+            case PEDAL: return R.drawable.lamp_pedal;
+            case OIL: return R.drawable.lamp_oil;
+            case BRAKE: return R.drawable.lamp_brake;
+            case PARK: return R.drawable.lamp_park;
+            case PRESS: return R.drawable.lamp_press;
+            case BELT: return R.drawable.lamp_belt;
+            case SERVICE: return R.drawable.lamp_serv;
+            default: return R.drawable.lamp_eps;
+        }
+    }
+
     private void readCodes() {
         final int id = scanId;
         run(new Job() { public void run(final ElmClient c) throws IOException {
@@ -539,6 +727,8 @@ public class MainActivity extends Activity {
 
     private void showScan(ElmClient c, FullScan r) {
         lastScan = r;
+        lampData.scanned = true;
+        lampData.modules = r.modules;
         fit(640);
         content.removeAllViews();
         StringBuilder sb = new StringBuilder(header(c));
@@ -738,17 +928,18 @@ public class MainActivity extends Activity {
         nav = new LinearLayout(this);
         nav.setBackgroundColor(CARD);
         nav.setOrientation(screen.rail ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        String[] labels = {"Data live", "Kode error", "Info"};
-        int[] icons = {R.drawable.ic_live, R.drawable.ic_codes, R.drawable.ic_info};
-        for (int i = 0; i < 3; i++) {
-            final int t = i;
-            TextView b = text(labels[i], 12, DIM, true);
+        String[] labels = {"Data live", "Kode error", "Info", "Indikator"};
+        int[] icons = {R.drawable.ic_live, R.drawable.ic_codes, R.drawable.ic_info, R.drawable.ic_lamp};
+        int[] order = {LIVE, LAMPS, CODES, INFO};
+        for (int i = 0; i < tabs.length; i++) {
+            final int t = order[i];
+            TextView b = text(labels[t], 12, DIM, true);
             b.setGravity(Gravity.CENTER);
             b.setPadding(0, dp(10), 0, dp(10));
-            b.setCompoundDrawablesWithIntrinsicBounds(null, getDrawable(icons[i]).mutate(), null, null);
+            b.setCompoundDrawablesWithIntrinsicBounds(null, getDrawable(icons[t]).mutate(), null, null);
             b.setCompoundDrawablePadding(dp(4));
             b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showTab(t); } });
-            tabs[i] = b;
+            tabs[t] = b;
             nav.addView(b, screen.rail ? new LinearLayout.LayoutParams(-1, 0, 1) : new LinearLayout.LayoutParams(0, -2, 1));
         }
         if (screen.rail) frame.addView(nav, new LinearLayout.LayoutParams(dp(Screen.RAIL), -1));

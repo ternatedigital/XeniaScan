@@ -3,6 +3,7 @@
 Aplikasi Android untuk membaca ECU mesin lewat adapter **ELM327 USB** (kabel OTG) atau **ELM327 Bluetooth Classic**.
 
 ## Fitur
+- Layar Indikator: check engine langsung dari ECU, status suhu, aki, bensin, pedal gas, dan modul, plus panduan lampu panel
 - Tombol Scan mobil: kode mesin, sensor penting, dan modul lain sekali ketuk
 - Data live: RPM, suhu air, fuel trim, sensor O2, tegangan, dan lain-lain (sesuai dukungan ECU)
 - Kode error tersimpan, tertunda, dan permanen, dengan penjelasan Bahasa Indonesia

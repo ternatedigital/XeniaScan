@@ -20,7 +20,8 @@ enum Pid {
     VOLT(0x42, "Tegangan ECU", "V", 2, 1),
     FUEL(0x2F, "Isi bensin", "%", 1, 0),
     RUNTIME(0x1F, "Lama mesin hidup", "mnt", 2, 0),
-    MILDIST(0x21, "Jarak sejak MIL nyala", "km", 2, 0);
+    MILDIST(0x21, "Jarak sejak MIL nyala", "km", 2, 0),
+    PEDAL(0x49, "Pedal gas", "%", 1, 0);
 
     final int id, bytes, decimals; final String label, unit;
 
@@ -35,7 +36,7 @@ enum Pid {
         switch (this) {
             case RPM: return w / 4.0;
             case ECT: case IAT: return a - 40;
-            case LOAD: case TPS: case FUEL: return a * 100 / 255.0;
+            case LOAD: case TPS: case FUEL: case PEDAL: return a * 100 / 255.0;
             case MAF: return w / 100.0;
             case TIMING: return a / 2.0 - 64;
             case STFT: case LTFT: return a / 1.28 - 100;
